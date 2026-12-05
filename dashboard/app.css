@@ -1,0 +1,54 @@
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1c2430;background:#f4f6f8}
+main{max-width:1180px;margin:0 auto;padding:12px 18px 32px}
+h1{font-size:24px;margin:2px 0 2px}
+.sub{color:#5a6675;margin:0 0 14px}
+h2{font-size:17px;margin:0 0 8px}
+.judge-note{background:#16283d;color:#e8f0f8;border-radius:10px;padding:10px 16px;margin:0 0 10px}
+.judge-note h2{color:#9fc6ee;font-size:14px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.judge-note p{margin:0;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:10px}
+.kpi{background:#fff;border:1px solid #dbe2ea;border-radius:10px;padding:8px 10px 7px;text-align:center}
+.kpi b{display:block;font-size:20px;color:#0b5cad}
+.kpi span{font-size:12px;color:#5a6675}
+.formula{background:#fff;border:1px solid #dbe2ea;border-left:4px solid #0b5cad;border-radius:8px;padding:8px 12px;font-size:14px;margin:0 0 10px}
+.ledger{background:#fff;border:1px solid #dbe2ea;border-radius:10px;padding:10px 14px;margin-bottom:8px}
+.bar{display:flex;height:22px;border-radius:6px;overflow:hidden;margin-bottom:10px}
+.bar span{display:block;height:100%}
+.l1{background:#0b5cad}.l2{background:#2f9e6e}.l3{background:#e8a13a}.l4{background:#7d8aa0}.l5{background:#c25e7a}.l6{background:#d3dae2}
+.legend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.sum{margin:10px 0 0;font-size:14px}
+.checks{background:#eaf6ee;border:1px solid #bfe3c8;color:#1e6b34;border-radius:8px;padding:7px 12px;font-size:14px;margin:0 0 10px}
+.ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.evidence{width:100%;border-collapse:collapse;background:#fff;margin-bottom:8px;font-size:13px}
+.evidence th,.evidence td{border:1px solid #dbe2ea;padding:5px 8px;text-align:left}
+.evidence th{background:#eef2f6}
+.evidence td:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums}
+.evidence td:last-child{text-align:left}
+.fine{font-size:12px;color:#5a6675;margin:2px 0 10px}
+.views{display:flex;gap:8px;margin-bottom:8px}
+.views button,.filters button{border:1px solid #c6d0dc;background:#fff;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer}
+.views button.on,.filters button.on{background:#0b5cad;color:#fff;border-color:#0b5cad}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.filters input{flex:1;min-width:200px;border:1px solid #c6d0dc;border-radius:999px;padding:8px 14px;font-size:14px}
+.count{font-size:13px;color:#5a6675;margin:0 0 8px}
+.board{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
+.board th,.board td{border-bottom:1px solid #e3e8ee;padding:5px 9px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.board th:first-child,.board td:first-child,.board th:nth-child(2),.board td:nth-child(2){text-align:left}
+.board th{cursor:pointer;background:#eef2f6;position:sticky;top:0}
+.board tbody tr{cursor:pointer}
+.board tbody tr:hover{background:#f0f6fc}
+.board td.neg{color:#b3261e}
+.board td.pos{color:#1e6b34}
+.v-Farm{color:#1e6b34;font-weight:700}
+.v-Marginal{color:#9a6b00;font-weight:700}
+.v-Skip{color:#8a94a3;font-weight:700}
+.tag{display:inline-block;font-size:11px;background:#e3edf7;color:#0b5cad;border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px}
+.detail{background:#fff;border:2px solid #0b5cad;border-radius:10px;padding:16px 18px;margin-bottom:14px}
+.detail h2{font-size:19px;margin-bottom:4px}
+.detail .meta{font-size:13.5px;color:#3c4756;margin:0 0 10px}
+.detail ol{margin:0;padding-left:22px}
+.detail li{margin-bottom:8px;font-size:14px}
+.detail .close{float:right;border:1px solid #c6d0dc;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer}
+@media (max-width:900px){.kpis{grid-template-columns:repeat(3,1fr)}.board{display:block;overflow-x:auto}.ev-grid{grid-template-columns:1fr}}
