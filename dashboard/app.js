@@ -21,7 +21,8 @@
     var q = state.q.trim().toLowerCase();
     return rows.filter(function (r) {
       if (state.f === 'watchlist' && !r.on_watchlist) return false;
-      if (state.f === 'early' && r.on_watchlist) return false;
+      if (state.f === 'early' && (r.on_watchlist || r.off_list)) return false;
+      if (state.f === 'offlist' && !r.off_list) return false;
       if ((state.f === 'Farm' || state.f === 'Marginal' || state.f === 'Skip') && r.verdict !== state.f) return false;
       if (q && (r.name + ' ' + (r.category || '') + ' ' + r.slug).toLowerCase().indexOf(q) < 0) return false;
       return true;
@@ -40,10 +41,10 @@
     tb.innerHTML = list.map(function (r) {
       var c = r.change_7d == null ? '' : (r.change_7d < 0 ? 'neg' : 'pos');
       return '<tr data-slug="' + r.slug + '"><td>' + r.rank + '</td><td>' + esc(r.name) +
-        (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + ' <span style="color:#5a6675;font-size:12px">' +
+        (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + (r.off_list ? '<span class="tag l7">off-list</span>' : '') + ' <span style="color:#5a6675;font-size:12px">' +
         esc(r.category || '') + '</span></td><td>' + money(r.tvl_usd) +
         '</td><td class="' + c + '">' + pct(r.change_7d) + '</td><td>' + age(r.age_days) + '</td><td>' +
-        Math.round(r.token_odds * 100) + '%</td><td>' + money(r.if_launches_value_usd) + '</td><td><b>' +
+        Math.round(r.token_odds * 100) + '%<span class="oddsbar"><i style="width:' + Math.round(r.token_odds * 100) + '%"></i></span></td><td>' + money(r.if_launches_value_usd) + '</td><td><b>' +
         money(r.implied_value_usd) + '</b></td><td>' + money(r.p25_usd) + '–' + money(r.p75_usd) + '</td><td class="v-' +
         r.verdict + '">' + r.verdict + '</td><td>$' + r.net_per_hour.toFixed(2) + '</td></tr>';
     }).join('');
@@ -66,7 +67,7 @@
     state.detail = slug;
     box.hidden = false;
     box.innerHTML = '<button class="close" id="dclose">Close</button><h2>#' + r.rank + ' ' + esc(r.name) +
-      (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + '</h2><p class="meta">' +
+      (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + (r.off_list ? '<span class="tag l7">off-list</span>' : '') + '</h2><p class="meta">' +
       esc(r.category || '') + ' · TVL ' + money(r.tvl_usd) + ' · 7D ' + pct(r.change_7d) + ' · no-token age ' +
       age(r.age_days) + ' · token odds ' + Math.round(r.token_odds * 100) + '% · if it launches ' +
       money(r.if_launches_value_usd) + ' · implied <b>' + money(r.implied_value_usd) + '</b> (P25–P75 ' +
@@ -103,7 +104,7 @@
       render();
     });
   });
-  // Deep links for screenshots: #detail=<slug> and #filter=<Farm|Marginal|Skip|watchlist|early>
+  // Deep links for screenshots: #detail=<slug> and #filter=<Farm|Marginal|Skip|watchlist|early|offlist>
   var h = location.hash || '';
   var m = h.match(/detail=([^&]+)/);
   var f = h.match(/filter=([^&]+)/);

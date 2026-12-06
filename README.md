@@ -23,12 +23,12 @@ on make.fun.
 - writes the ranked board (`board.json`), the dashboard data (`data.js`),
   and the dossier (`dossier.json`) via `vendor/makefun-board.ts`.
 
-## Results (v1)
+## Results (v2)
 
-- 200 ranked rows (40/40 watchlist), 758 protocols in the ledger
-- Value error: x3.40 leave-one-out vs x5.21 flat-median baseline
-- Token odds: 0.235 Brier (leave-one-out) vs 0.248 constant
-- Dossier 347,133 bytes
+- 220 ranked rows (40/40 watchlist, 160 early, 20 off-list), 758 protocols in the ledger
+- Value error: x3.41 leave-one-out vs x5.07 flat-median baseline (ridge power law)
+- Token odds: 0.211 Brier (leave-one-out) vs 0.248 constant (ridge logistic)
+- Dossier 302,374 bytes (v2, under the 400,000 target)
 
 ## Run it
 
