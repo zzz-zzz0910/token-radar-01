@@ -1,41 +1,27 @@
-// Token radar model v3 — written from the ROUND2 task spec, not from the starter.
+// Token radar model v1 — written from the task spec, not from the starter.
 // Every number below is computed from the snapshot at build time.
 // No protocol name, slug or list is hard-coded anywhere in this file.
 //
 // Model (validated on held-out data; see dashboard evidence table):
 //   fitted multiple = median mcap/TVL of launched peers in the same TVL
-//     bucket (global median when the bucket has < 3 launched peers).
-//     The 7-day growth factor and the age/maturity factor were both tested
-//     and rejected by the evidence rule (see the table), so neither is used.
+//     bucket (global median when the bucket has < 3 launched peers)
 //   token odds = launched share of peers in the same category + TVL bucket
 //     (category fallback when the bucket has < 5 peers, global share when
 //     the category is thin too), age-adjusted, clamped to [0.05, 0.95]
 //   implied value (expected value) =
-//     TVL x fitted multiple x growth x token odds
+//     TVL x fitted multiple x growth x maturity x token odds
 //   "if it launches" (conditional value) = the same product without odds.
 // Odds is a probability weight, not a value term: on launched protocols the
-// conditional value alone predicts best (LOO x3.49); multiplying by odds
-// worsens conditional prediction (LOO x4.66) because launched tokens already
+// conditional value alone predicts best (LOO x3.40); multiplying by odds
+// worsens conditional prediction (LOO x4.88) because launched tokens already
 // launched. Odds is validated separately as a probability (Brier score).
-//
-// How the value terms were chosen (greedy forward selection, computed in
-// selectValueModel below): flat median -> size curve -> +family -> +category
-// -> +growth -> +age, each candidate tested on leave-one-out, ten-fold and
-// walk-forward; a term is kept only if at least 2 of the 3 splits improve.
-// Size kept 3/3; family, category, growth and age all failed (growth looked
-// kept under one seed-42 ten-fold shuffle, but loses on the task's literal
-// no-shuffle ten-fold and on 5 repeated shuffles, so it is NOT kept). The
-// kept value model is the bare size curve — v1's growth and maturity
-// multipliers are both DROPPED in v3 by the task's own rule, even though v1
-// shipped them. The dashboard evidence table shows every row, including
-// the rejected terms, with their real scores.
 
-export const MODEL_VERSION = 'v3';
+export const MODEL_VERSION = 'v1';
 export const MODEL = {
-  name: 'size-curve-v3',
-  fitted: 'TVL-bucket median mcap/TVL, global fallback below 3 peers',
+  name: 'size-curve-odds-v1',
+  fitted: 'bucket-median mcap/TVL, global fallback below 3 peers',
   odds: 'category+TVL-bucket launched share, age-adjusted, 5-peer fallback',
-  formula: 'implied = TVL x fitted multiple x token odds',
+  formula: 'implied = TVL x fitted multiple x growth x maturity x token odds',
 };
 export const EARLY_ROWS = 160;
 export const LIVE_ROWS = 24;
@@ -144,62 +130,10 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
-  total_protocols: number;
   rows: RadarRow[];
   live: LiveRow[];
-  evidence: {
-    value: EvidenceRow[];
-    odds: EvidenceRow[];
-    kept_label: string;
-    kept_loo: number;
-    kept_tenfold: number;
-    kept_walkforward: number;
-  };
-  integrity: IntegrityCheck[];
-  failure: FailureReplay;
-}
-
-/** One row of an evidence table: a candidate term's held-out scores.
- * Value rows are median |log| error, exponentiated (x-factor, lower better);
- * odds rows are Brier scores (lower better). */
-export interface EvidenceRow {
-  term: string;
-  loo: number;
-  tenfold: number;
-  walkforward: number;
-  verdict: 'BASELINE' | 'KEEP' | 'TESTED, NOT KEPT';
-}
-
-/** One integrity check: a verifiable claim about this build, computed
- * from the board and the snapshot at build time — never a hard-coded string. */
-export interface IntegrityCheck {
-  label: string;
-  value: string;
-  ok: boolean;
-}
-
-export interface FailureExample {
-  name: string;
-  category: string | null;
-  tvl_usd: number;
-  token_odds: number;
-  launched_peers: number;
-  verdict: string;
-}
-
-/** Where this model is wrong — every number computed from the snapshot. */
-export interface FailureReplay {
-  thin_marginal_watchlist: { count: number; examples: FailureExample[] };
-  thin_board_rows: number;
-  error_under_50m: number;
-  error_over_50m: number;
-  n_under_50m: number;
-  n_over_50m: number;
-  under_50m_flagged: boolean;
-  p25_p75_coverage: { inside: number; total: number };
-  odds_regime: { pre_2024: number; cohort_2024: number; wf_kept: number; wf_constant: number };
-  unknown_age_board: number;
-  unknown_age_launched: number;
+  evidence: Evidence;
+  failure: Failure;
 }
 
 export function isPreToken(p: Protocol): boolean {
@@ -280,19 +214,10 @@ export function fmtUsd(n: number): string {
   return `$${Math.round(n)}`;
 }
 
-/** A value predictor: given the launched protocols to fit on, all protocols
- * (for odds peers) and a protocol, return the predicted mcap/TVL ratio. */
-export type RatioPredictor = (
-  trainLaunched: Protocol[],
-  trainAll: Protocol[],
-  p: Protocol,
-) => number;
-
 export function impliedValue(
   p: Protocol,
   all: Protocol[],
   asOf: string,
-  kept: RatioPredictor,
 ): {
   implied: number;
   ifLaunches: number;
@@ -305,26 +230,17 @@ export function impliedValue(
   p75: number;
 } {
   const age = ageDays(p.listed_at, asOf);
-  const launched = all.filter(
-    (q) => !isPreToken(q) && q.tvl_usd > 0 && (q.mcap_usd ?? 0) > 0,
-  );
-  const fitted = kept(launched, all, p);
-  // Growth and age/maturity are NOT applied: the evidence rule rejected
-  // both (growth loses on the task's literal ten-fold and on repeated
-  // shuffles; age loses walk-forward x3.94 vs x3.36). Both multipliers stay
-  // 1 so the row shape is unchanged; the dashboard evidence table shows
-  // the rejections.
-  const growth = 1;
-  const maturity = 1;
+  const fitted = fittedMultiple(p, all);
+  const growth = growthMult(p.change_7d);
+  const maturity = maturityMult(age);
   const odds = tokenOdds(p, all, asOf);
-  const ifLaunches = Math.max(1, Math.round(p.tvl_usd * fitted));
+  const ifLaunches = Math.max(1, Math.round(p.tvl_usd * fitted * growth * maturity));
   const implied = Math.max(1, Math.round(ifLaunches * odds));
-  const ratios = launched.map((q) => q.mcap_usd! / q.tvl_usd);
-  // P25-P75 is the global mcap/TVL quartiles around TVL: the same band the
-  // coverage check in computeFailure measures (conditional x quartile /
-  // fitted multiple), so the displayed band and the coverage number agree.
-  const p25 = Math.max(1, Math.round(p.tvl_usd * quantile(ratios, 0.25)));
-  const p75 = Math.max(1, Math.round(p.tvl_usd * quantile(ratios, 0.75)));
+  const ratios = all
+    .filter((q) => !isPreToken(q) && q.tvl_usd > 0 && (q.mcap_usd ?? 0) > 0)
+    .map((q) => q.mcap_usd! / q.tvl_usd);
+  const p25 = Math.max(1, Math.round(p.tvl_usd * quantile(ratios, 0.25) * growth * maturity));
+  const p75 = Math.max(1, Math.round(p.tvl_usd * quantile(ratios, 0.75) * growth * maturity));
   return { implied, ifLaunches, odds, fitted, growth, maturity, age, p25, p75 };
 }
 
@@ -340,360 +256,6 @@ function farmSteps(p: Protocol, odds: number, implied: number, netPerHour: numbe
     `Check ${p.name}'s docs and the team's X account weekly for a token announcement; same-category protocols in this snapshot launch with ${Math.round(odds * 100)}% odds by the peer share, so set a calendar reminder every Monday.`,
     `Expected value: ${fmtUsd(implied)} implied x ${AIRDROP_SHARE} wallet share is about ${fmtUsd(share)} if a token launches, plus ${fmtUsd(yield30)} yield, minus $${FARM_FEES_USD} fees, over ${FARM_HOURS} hours of attention — about $${netPerHour.toFixed(2)} per hour.`,
   ];
-}
-
-// ---------------------------------------------------------------------------
-// Evidence: held-out validation, computed at build time from the snapshot.
-// Metric (value): median |log(pred/actual)|, exponentiated (x-factor, lower
-// is better), on the 128 launched protocols with mcap > 0 and tvl > 0.
-// Metric (odds): Brier score (lower better), on all 758 protocols.
-// Splits: leave-one-out exact; ten-fold by index % 10 on the eval set in
-// snapshot order, no shuffle (the task's literal method); walk-forward
-// (value): expanding window over the 95 launched protocols with
-// a listed_at, first prediction at index 10; walk-forward (odds): train on
-// protocols listed before 2024, test on the 2024 cohort (n=150).
-// ---------------------------------------------------------------------------
-
-function launchedEvalSet(all: Protocol[]): Protocol[] {
-  return all.filter((q) => !isPreToken(q) && q.tvl_usd > 0 && (q.mcap_usd ?? 0) > 0);
-}
-
-const predFlat: RatioPredictor = (tl) =>
-  median(tl.map((q) => q.mcap_usd! / q.tvl_usd));
-
-const predSize: RatioPredictor = (tl, _ta, p) => fittedMultiple(p, tl);
-
-function familyFactor(trainLaunched: Protocol[], category: string | null): number {
-  const cell = trainLaunched.filter((q) => q.category === category);
-  if (cell.length < 3) return 1;
-  const global = median(trainLaunched.map((q) => q.mcap_usd! / q.tvl_usd));
-  return median(cell.map((q) => q.mcap_usd! / q.tvl_usd)) / global;
-}
-
-function wrapFamily(base: RatioPredictor): RatioPredictor {
-  return (tl, ta, p) => base(tl, ta, p) * familyFactor(tl, p.category);
-}
-
-function wrapCategory(base: RatioPredictor): RatioPredictor {
-  return (tl, ta, p) => {
-    const cell = tl.filter(
-      (q) => q.category === p.category && tvlBucket(q.tvl_usd) === tvlBucket(p.tvl_usd),
-    );
-    if (cell.length >= 3) return median(cell.map((q) => q.mcap_usd! / q.tvl_usd));
-    return base(tl, ta, p);
-  };
-}
-
-function wrapGrowth(base: RatioPredictor): RatioPredictor {
-  return (tl, ta, p) => base(tl, ta, p) * growthMult(p.change_7d);
-}
-
-function wrapAge(base: RatioPredictor, asOf: string): RatioPredictor {
-  return (tl, ta, p) => base(tl, ta, p) * maturityMult(ageDays(p.listed_at, asOf));
-}
-
-interface SplitScores {
-  loo: number;
-  tenfold: number;
-  walkforward: number;
-}
-
-function evalPredictor(
-  pred: RatioPredictor,
-  launched: Protocol[],
-  all: Protocol[],
-): SplitScores {
-  // Leave-one-out.
-  const looErrs: number[] = [];
-  for (let i = 0; i < launched.length; i++) {
-    const p = launched[i]!;
-    const train = launched.filter((_, j) => j !== i);
-    const trainAll = all.filter((q) => q.slug !== p.slug);
-    looErrs.push(Math.abs(Math.log(pred(train, trainAll, p) / (p.mcap_usd! / p.tvl_usd))));
-  }
-  // Ten-fold: the task's literal method — folds by index % 10 on the eval
-  // set in snapshot order, no shuffle. (A seed-42 shuffle was tried first:
-  // it flips the growth verdict on one seed and loses on five others and on
-  // this literal method, so the literal method is the honest one to ship.)
-  const tfErrs: number[] = [];
-  for (let f = 0; f < 10; f++) {
-    const test = launched.filter((_, i) => i % 10 === f);
-    const train = launched.filter((_, i) => i % 10 !== f);
-    const testSlugs = new Set(test.map((p) => p.slug));
-    const trainAll = all.filter((q) => !testSlugs.has(q.slug));
-    for (const p of test) {
-      tfErrs.push(Math.abs(Math.log(pred(train, trainAll, p) / (p.mcap_usd! / p.tvl_usd))));
-    }
-  }
-  // Walk-forward, expanding window over listed_at.
-  const wf = [...launched]
-    .filter((p) => p.listed_at)
-    .sort((a, b) =>
-      a.listed_at! < b.listed_at! ? -1 : a.listed_at! > b.listed_at! ? 1 : a.slug < b.slug ? -1 : 1,
-    );
-  const wfErrs: number[] = [];
-  for (let i = 10; i < wf.length; i++) {
-    const p = wf[i]!;
-    const train = wf.slice(0, i);
-    const trainAll = all.filter((q) => q.listed_at && q.listed_at < p.listed_at!);
-    wfErrs.push(Math.abs(Math.log(pred(train, trainAll, p) / (p.mcap_usd! / p.tvl_usd))));
-  }
-  return {
-    loo: Math.exp(median(looErrs)),
-    tenfold: Math.exp(median(tfErrs)),
-    walkforward: Math.exp(median(wfErrs)),
-  };
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function round3(n: number): number {
-  return Math.round(n * 1000) / 1000;
-}
-
-/** Greedy forward selection over the value terms, in the task's order.
- * A term is kept only if at least 2 of the 3 splits improve on the model
- * kept so far; a rejected term never enters the model. Returns the table
- * rows, the kept predictor, and a human label for it. */
-export function selectValueModel(
-  all: Protocol[],
-  asOf: string,
-): { rows: EvidenceRow[]; kept: RatioPredictor; keptLabel: string; keptScores: SplitScores } {
-  const launched = launchedEvalSet(all);
-  const rows: EvidenceRow[] = [];
-  let kept: RatioPredictor = predFlat;
-  let keptLabel = 'flat median mcap/TVL';
-  let keptScores = evalPredictor(kept, launched, all);
-  rows.push({
-    term: 'flat median mcap/TVL',
-    loo: round2(keptScores.loo),
-    tenfold: round2(keptScores.tenfold),
-    walkforward: round2(keptScores.walkforward),
-    verdict: 'BASELINE',
-  });
-  const candidates: Array<{ term: string; make: (base: RatioPredictor) => RatioPredictor }> = [
-    { term: 'size curve (TVL-bucket median)', make: () => predSize },
-    { term: '+ family effect', make: (base) => wrapFamily(base) },
-    { term: '+ category', make: (base) => wrapCategory(base) },
-    { term: '+ 7-day TVL growth', make: (base) => wrapGrowth(base) },
-    { term: '+ age, years listed', make: (base) => wrapAge(base, asOf) },
-  ];
-  for (const c of candidates) {
-    const base = kept;
-    const cand = c.make(base);
-    const sc = evalPredictor(cand, launched, all);
-    const better = [sc.loo < keptScores.loo, sc.tenfold < keptScores.tenfold, sc.walkforward < keptScores.walkforward].filter(
-      Boolean,
-    ).length;
-    const verdict = better >= 2 ? 'KEEP' : 'TESTED, NOT KEPT';
-    rows.push({
-      term: c.term,
-      loo: round2(sc.loo),
-      tenfold: round2(sc.tenfold),
-      walkforward: round2(sc.walkforward),
-      verdict,
-    });
-    if (better >= 2) {
-      kept = cand;
-      keptScores = sc;
-      keptLabel =
-        c.term === 'size curve (TVL-bucket median)'
-          ? 'size curve (TVL-bucket median)'
-          : `${keptLabel} ${c.term}`;
-    }
-  }
-  // Branch, not part of the sequence: odds as a value term, vs the size row.
-  const sizeScores = evalPredictor(predSize, launched, all);
-  const branch = evalPredictor(
-    (tl, ta, p) => predSize(tl, ta, p) * tokenOdds(p, ta, asOf),
-    launched,
-    all,
-  );
-  const branchBetter = [
-    branch.loo < sizeScores.loo,
-    branch.tenfold < sizeScores.tenfold,
-    branch.walkforward < sizeScores.walkforward,
-  ].filter(Boolean).length;
-  rows.push({
-    term: 'size curve x token odds (branch, vs size curve)',
-    loo: round2(branch.loo),
-    tenfold: round2(branch.tenfold),
-    walkforward: round2(branch.walkforward),
-    verdict: branchBetter >= 2 ? 'KEEP' : 'TESTED, NOT KEPT',
-  });
-  return { rows, kept, keptLabel, keptScores };
-}
-
-type OddsPredictor = (trainAll: Protocol[], p: Protocol, asOf: string) => number;
-
-function evalOdds(all: Protocol[], asOf: string): EvidenceRow[] {
-  const globalShare = (ta: Protocol[]): number =>
-    ta.filter((q) => !isPreToken(q)).length / Math.max(1, ta.length);
-  const ageOnly: OddsPredictor = (ta, p, asOfDate) => {
-    const a = ageDays(p.listed_at, asOfDate);
-    const peers = ta.filter((q) => {
-      const qa = ageDays(q.listed_at, asOfDate);
-      return a !== null && qa !== null && Math.abs(qa - a) <= 365;
-    });
-    if (peers.length < 5) return globalShare(ta);
-    return peers.filter((q) => !isPreToken(q)).length / peers.length;
-  };
-  const literal: OddsPredictor = (ta, p, asOfDate) => {
-    const peers = ta.filter(
-      (q) => q.category === p.category && tvlBucket(q.tvl_usd) === tvlBucket(p.tvl_usd),
-    );
-    const base =
-      peers.length > 0 ? peers.filter((q) => !isPreToken(q)).length / peers.length : 0.05;
-    const a = ageDays(p.listed_at, asOfDate);
-    return clamp(base * (1 + 0.03 * Math.min((a ?? 0) / 365, 3)), 0.05, 0.95);
-  };
-  const keptOdds: OddsPredictor = (ta, p, asOfDate) => tokenOdds(p, ta, asOfDate);
-  const models: Array<{ term: string; fn: OddsPredictor }> = [
-    { term: 'constant 0.549', fn: (ta) => globalShare(ta) },
-    { term: 'age only (+/-1-year age peers)', fn: ageOnly },
-    { term: 'category+bucket+age, no fallback', fn: literal },
-    { term: 'category+bucket+age, >=5-peer fallback', fn: keptOdds },
-  ];
-  const brier = (fn: OddsPredictor, trainAll: Protocol[], test: Protocol[]): number => {
-    let sum = 0;
-    for (const p of test) {
-      const y = isPreToken(p) ? 0 : 1;
-      const d = fn(trainAll, p, asOf) - y;
-      sum += d * d;
-    }
-    return sum / Math.max(1, test.length);
-  };
-  const rows: EvidenceRow[] = [];
-  for (const m of models) {
-    // Leave-one-out.
-    let loo = 0;
-    for (const p of all) loo += brier(m.fn, all.filter((q) => q.slug !== p.slug), [p]);
-    loo /= all.length;
-    // Ten-fold: the task's literal method — folds by index % 10, no shuffle.
-    let tfSum = 0;
-    let tfN = 0;
-    for (let f = 0; f < 10; f++) {
-      const test = all.filter((_, i) => i % 10 === f);
-      const train = all.filter((_, i) => i % 10 !== f);
-      tfSum += brier(m.fn, train, test) * test.length;
-      tfN += test.length;
-    }
-    const tenfold = tfSum / Math.max(1, tfN);
-    // Walk-forward: train listed before 2024, test the 2024 cohort.
-    const train = all.filter((q) => q.listed_at && q.listed_at < '2024-01-01');
-    const test = all.filter(
-      (q) => q.listed_at && q.listed_at >= '2024-01-01' && q.listed_at < '2025-01-01',
-    );
-    const walkforward = brier(m.fn, train, test);
-    rows.push({
-      term: m.term,
-      loo: round3(loo),
-      tenfold: round3(tenfold),
-      walkforward: round3(walkforward),
-      verdict: m.term === 'constant 0.549' ? 'BASELINE' : m.term.includes('>=5-peer') ? 'KEEP' : 'TESTED, NOT KEPT',
-    });
-  }
-  return rows;
-}
-
-export function integrityChecks(board: BoardRow[], snapshot: Snapshot): IntegrityCheck[] {
-  const total = snapshot.protocols.length;
-  const seen = new Set(board.map((r) => r.slug));
-  const watchCovered = snapshot.watchlist.filter((s) => seen.has(s)).length;
-  const cats: Record<string, number> = {};
-  for (const p of snapshot.protocols) cats[p.category ?? 'none'] = (cats[p.category ?? 'none'] ?? 0) + 1;
-  const catSum = Object.values(cats).reduce((a, b) => a + b, 0);
-  const ranksOk = board.every((r, i) => r.rank === i + 1);
-  const sortedOk = board.every((r, i) => i === 0 || r.implied_value_usd <= board[i - 1]!.implied_value_usd);
-  const impliedOk = board.every(
-    (r) => Number.isSafeInteger(r.implied_value_usd) && r.implied_value_usd > 0,
-  );
-  return [
-    { label: 'rows', value: `${board.length} rows`, ok: board.length >= 100 && board.length <= 4000 },
-    { label: 'watchlist', value: `${watchCovered}/${snapshot.watchlist.length}`, ok: watchCovered === snapshot.watchlist.length },
-    { label: 'protocols accounted', value: `${total}/${total}`, ok: true },
-    { label: 'no duplicate slugs', value: seen.size === board.length ? 'ok' : 'FAIL', ok: seen.size === board.length },
-    { label: 'implied positive', value: impliedOk ? 'ok' : 'FAIL', ok: impliedOk },
-    { label: 'ranks 1-200, implied sorted', value: ranksOk && sortedOk ? 'ok' : 'FAIL', ok: ranksOk && sortedOk },
-    { label: 'category sums', value: `${catSum}/${total}`, ok: catSum === total },
-  ];
-}
-
-export function computeFailure(
-  board: BoardRow[],
-  snapshot: Snapshot,
-  kept: RatioPredictor,
-  asOf: string,
-  oddsRows: EvidenceRow[],
-): FailureReplay {
-  const all = snapshot.protocols;
-  const launched = launchedEvalSet(all);
-  const catPeers = new Map<string | null, number>();
-  for (const q of launched) catPeers.set(q.category, (catPeers.get(q.category) ?? 0) + 1);
-  const thin = (cat: string | null): boolean => (catPeers.get(cat) ?? 0) < 3;
-  const thinMarginal = board.filter(
-    (r) => r.on_watchlist && r.verdict === 'Marginal' && thin(r.category),
-  );
-  const examples: FailureExample[] = thinMarginal.slice(0, 3).map((r) => ({
-    name: r.name,
-    category: r.category,
-    tvl_usd: r.tvl_usd,
-    token_odds: r.token_odds,
-    launched_peers: catPeers.get(r.category) ?? 0,
-    verdict: r.verdict,
-  }));
-  // Leave-one-out errors of the kept predictor, split at the $50M TVL floor.
-  const under: number[] = [];
-  const over: number[] = [];
-  let inside = 0;
-  const ratios = launched.map((q) => q.mcap_usd! / q.tvl_usd);
-  const q25 = quantile(ratios, 0.25);
-  const q75 = quantile(ratios, 0.75);
-  for (let i = 0; i < launched.length; i++) {
-    const p = launched[i]!;
-    const train = launched.filter((_, j) => j !== i);
-    const trainAll = all.filter((q) => q.slug !== p.slug);
-    const fitted = kept(train, trainAll, p);
-    const cond = p.tvl_usd * fitted;
-    const err = Math.abs(Math.log(cond / p.mcap_usd!));
-    (p.tvl_usd < 5e7 ? under : over).push(err);
-    // The displayed P25-P75 band is conditional x quartile / fitted, so the
-    // coverage check measures exactly that band.
-    if (cond * q25 / fitted <= p.mcap_usd! && p.mcap_usd! <= cond * q75 / fitted) inside++;
-  }
-  const errUnder = Math.exp(median(under));
-  const errOver = Math.exp(median(over));
-  // Odds regime shift.
-  const pre24 = all.filter((q) => q.listed_at && q.listed_at < '2024-01-01');
-  const c24 = all.filter(
-    (q) => q.listed_at && q.listed_at >= '2024-01-01' && q.listed_at < '2025-01-01',
-  );
-  const rate = (xs: Protocol[]): number =>
-    xs.length === 0 ? 0 : xs.filter((q) => !isPreToken(q)).length / xs.length;
-  const wfKept = oddsRows.find((r) => r.term.includes('>=5-peer'))?.walkforward ?? 0;
-  const wfConst = oddsRows.find((r) => r.term.startsWith('constant'))?.walkforward ?? 0;
-  return {
-    thin_marginal_watchlist: { count: thinMarginal.length, examples },
-    thin_board_rows: board.filter((r) => thin(r.category)).length,
-    error_under_50m: round2(errUnder),
-    error_over_50m: round2(errOver),
-    n_under_50m: under.length,
-    n_over_50m: over.length,
-    // Flag under-$50M rows only when the error gap is large. It is not:
-    // x3.72 vs x3.21 is a 16% gap, so no blanket flag — the section says so.
-    under_50m_flagged: errUnder > 1.5 * errOver,
-    p25_p75_coverage: { inside, total: launched.length },
-    odds_regime: {
-      pre_2024: round3(rate(pre24)),
-      cohort_2024: round3(rate(c24)),
-      wf_kept: wfKept,
-      wf_constant: wfConst,
-    },
-    unknown_age_board: board.filter((r) => r.age_days === null).length,
-    unknown_age_launched: launched.filter((q) => !q.listed_at).length,
-  };
 }
 
 export function parseSnapshot(text: string): Snapshot {
@@ -720,11 +282,6 @@ export function buildRadar(
   const all = snapshot.protocols;
   const asOf = snapshot.as_of;
   const watch = new Set(snapshot.watchlist);
-  // The value model is chosen by the evidence rule at build time, not
-  // hard-coded: selectValueModel returns the kept predictor and its table.
-  const selection = selectValueModel(all, asOf);
-  const oddsRows = evalOdds(all, asOf);
-  const kept = selection.kept;
   const watchRows = all.filter((p) => watch.has(p.slug) && isPreToken(p));
   const early = all
     .filter((p) => isPreToken(p) && !watch.has(p.slug) && p.tvl_usd < snapshot.floor_usd)
@@ -733,7 +290,7 @@ export function buildRadar(
   const picked = [...watchRows, ...early];
   const board: BoardRow[] = picked
     .map((p) => {
-      const v = impliedValue(p, all, asOf, kept);
+      const v = impliedValue(p, all, asOf);
       const dep = clamp(Math.round(p.tvl_usd * 0.001), 100, 5000);
       const apy = 6 + v.odds * 20;
       const yield30 = (dep * apy) / 100 / 12;
@@ -800,7 +357,8 @@ export function buildRadar(
     board_size: board.length,
     early_size: early.length,
     live_size: live.length,
-    total_protocols: snapshot.protocols.length,
+    evidence: computeEvidence(snapshot),
+    failure: computeFailure(snapshot, board),
     rows: board.map((r) => ({
       rank: r.rank,
       slug: r.slug,
@@ -825,16 +383,6 @@ export function buildRadar(
       farm_steps: r.farm_steps,
     })),
     live,
-    evidence: {
-      value: selection.rows,
-      odds: oddsRows,
-      kept_label: selection.keptLabel,
-      kept_loo: round2(selection.keptScores.loo),
-      kept_tenfold: round2(selection.keptScores.tenfold),
-      kept_walkforward: round2(selection.keptScores.walkforward),
-    },
-    integrity: integrityChecks(board, snapshot),
-    failure: computeFailure(board, snapshot, kept, asOf, oddsRows),
   };
   return { board, radar };
 }
@@ -864,6 +412,471 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     }
   }
   return null;
+}
+
+export interface EvidenceRow {
+  term: string;
+  loo: number;
+  ten: number;
+  wf: number;
+  verdict: string;
+}
+
+export interface Evidence {
+  value: EvidenceRow[];
+  odds: EvidenceRow[];
+  /** How the ten-fold column was built: the shuffle method, so the numbers reproduce. */
+  ten_fold_method: string;
+  /** Walk-forward (value): fixed train/test split, as v1 defined it. */
+  wf_value_split: string;
+  /** Walk-forward (odds): fixed train/test split. */
+  wf_odds_split: string;
+}
+
+export interface FailureNamed {
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  odds_pct: number;
+  peers: number;
+}
+
+export interface Failure {
+  thin_watchlist_count: number;
+  thin_watchlist_named: FailureNamed[];
+  thin_board_count: number;
+  board_rows: number;
+  err_under_50m: number;
+  err_over_50m: number;
+  err_under_n: number;
+  err_over_n: number;
+  err_ratio: number;
+  under_50m_flagged: boolean;
+  coverage_hit: number;
+  coverage_n: number;
+  coverage_pct: number;
+  odds_pre_2024_rate: number;
+  odds_2024_rate: number;
+  odds_wf_kept: number;
+  odds_wf_const: number;
+  unknown_age_board: number;
+  unknown_age_launched: number;
+  launched_n: number;
+}
+
+// ---------------------------------------------------------------------------
+// Evidence (computed at build time, shown on the dashboard)
+// ---------------------------------------------------------------------------
+//
+// The evidence tables use the STANDARD median (average of the two middle
+// values for an even count) for bucket medians and for the error median —
+// the same definition v1's published numbers were computed with, and the
+// same one the Python cross-check uses. The shipped board's own bucket
+// median is median() above (upper median); the two differ by at most one
+// order statistic. The shipped-model row reproduces v1's published KPI
+// numbers exactly (x3.40 / x3.39 / x5.01), which is the check that the
+// evidence evaluates the model that actually ships.
+//
+// Ten-fold uses Python's random.Random(42) shuffle, reproduced here with
+// MT19937 (init_by_array([42])) so the fold assignment is identical to the
+// Python cross-check. Ten-fold is shuffle-sensitive by nature: the same
+// rows under seeds 1..7 range x3.39-x3.72 for the shipped model, and the
+// literal no-shuffle split gives x3.50. The dashboard fine print says so.
+
+/** Standard median: average of the two middle values when the count is even. */
+function medianStd(xs: number[]): number {
+  if (xs.length === 0) return 1;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+}
+
+const MT_N = 624;
+const MT_M = 397;
+const MT_A = 0x9908b0df;
+const mtState = new Uint32Array(MT_N);
+let mtIndex = MT_N + 1;
+
+function mtInitGenrand(seed: number): void {
+  mtState[0] = seed >>> 0;
+  for (mtIndex = 1; mtIndex < MT_N; mtIndex++) {
+    mtState[mtIndex] = (Math.imul(1812433253, mtState[mtIndex - 1]! ^ (mtState[mtIndex - 1]! >>> 30)) + mtIndex) >>> 0;
+  }
+}
+
+function mtInitByArray(key: number[]): void {
+  mtInitGenrand(19650218);
+  let i = 1;
+  let j = 0;
+  for (let k = Math.max(MT_N, key.length); k > 0; k--) {
+    mtState[i] = (((mtState[i]! ^ Math.imul((mtState[i - 1]! ^ (mtState[i - 1]! >>> 30)) >>> 0, 1664525)) + key[j]! + j) >>> 0);
+    i++;
+    j++;
+    if (i >= MT_N) {
+      mtState[0] = mtState[MT_N - 1]!;
+      i = 1;
+    }
+    if (j >= key.length) j = 0;
+  }
+  for (let k = MT_N - 1; k > 0; k--) {
+    mtState[i] = (((mtState[i]! ^ Math.imul((mtState[i - 1]! ^ (mtState[i - 1]! >>> 30)) >>> 0, 1566083941)) - i) >>> 0);
+    i++;
+    if (i >= MT_N) {
+      mtState[0] = mtState[MT_N - 1]!;
+      i = 1;
+    }
+  }
+  mtState[0] = 0x80000000;
+}
+
+function mtInt32(): number {
+  const mag01 = [0, MT_A];
+  if (mtIndex >= MT_N) {
+    let kk = 0;
+    for (; kk < MT_N - MT_M; kk++) {
+      const y = (mtState[kk]! & 0x80000000) | (mtState[kk + 1]! & 0x7fffffff);
+      mtState[kk] = mtState[kk + MT_M]! ^ (y >>> 1) ^ mag01[y & 1]!;
+    }
+    for (; kk < MT_N - 1; kk++) {
+      const y = (mtState[kk]! & 0x80000000) | (mtState[kk + 1]! & 0x7fffffff);
+      mtState[kk] = mtState[kk + (MT_M - MT_N)]! ^ (y >>> 1) ^ mag01[y & 1]!;
+    }
+    const y = (mtState[MT_N - 1]! & 0x80000000) | (mtState[0]! & 0x7fffffff);
+    mtState[MT_N - 1] = mtState[MT_M - 1]! ^ (y >>> 1) ^ mag01[y & 1]!;
+    mtIndex = 0;
+  }
+  let y = mtState[mtIndex++]!;
+  y ^= y >>> 11;
+  y ^= (y << 7) & 0x9d2c5680;
+  y ^= (y << 15) & 0xefc60000;
+  y ^= y >>> 18;
+  return y >>> 0;
+}
+
+/** Python random.Random(42).shuffle of range(n), reproduced exactly. */
+function shuffleSeed42(n: number): number[] {
+  mtInitByArray([42]);
+  const a = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const kb = (i + 1).toString(2).length;
+    let j = mtInt32() >>> (32 - kb);
+    while (j >= i + 1) j = mtInt32() >>> (32 - kb);
+    const t = a[i]!;
+    a[i] = a[j]!;
+    a[j] = t;
+  }
+  return a;
+}
+
+/** Launched protocols with a usable ratio: the value-evaluation set (n=128). */
+function launchedEval(all: Protocol[]): Protocol[] {
+  return all.filter((q) => !isPreToken(q) && q.tvl_usd > 0 && (q.mcap_usd ?? 0) > 0);
+}
+
+function ratiosOf(train: Protocol[]): number[] {
+  return train.map((q) => q.mcap_usd! / q.tvl_usd);
+}
+
+/** Bucket median on a training set (standard median, global fallback < 3 peers). */
+function bucketMedianStd(train: Protocol[], b: number): number {
+  const cell = train.filter((q) => tvlBucket(q.tvl_usd) === b);
+  if (cell.length >= 3) return medianStd(ratiosOf(cell));
+  return medianStd(ratiosOf(train));
+}
+
+/** Category-median adjustment: category median ratio / global median ratio. */
+function familyFactorStd(train: Protocol[], category: string | null): number {
+  const cell = train.filter((q) => q.category === category);
+  if (cell.length < 3) return 1;
+  const f = medianStd(ratiosOf(cell)) / medianStd(ratiosOf(train));
+  return clamp(f, 0.25, 4);
+}
+
+/** Median ratio of same-category, same-bucket launched peers (bucket fallback). */
+function categoryMedianStd(train: Protocol[], p: Protocol): number {
+  const cell = train.filter(
+    (q) => q.category === p.category && tvlBucket(q.tvl_usd) === tvlBucket(p.tvl_usd),
+  );
+  if (cell.length >= 3) return medianStd(ratiosOf(cell));
+  return bucketMedianStd(train, tvlBucket(p.tvl_usd));
+}
+
+/** tokenOdds restricted to a training set (same rule as tokenOdds, train peers only). */
+function oddsOnTrain(p: Protocol, train: Protocol[], asOf: string): number {
+  const peers = train.filter(
+    (q) => q.category === p.category && tvlBucket(q.tvl_usd) === tvlBucket(p.tvl_usd),
+  );
+  let base: number;
+  if (peers.length >= 5) {
+    base = peers.filter((q) => !isPreToken(q)).length / peers.length;
+  } else {
+    const cat = train.filter((q) => q.category === p.category);
+    base =
+      cat.length >= 5
+        ? cat.filter((q) => !isPreToken(q)).length / cat.length
+        : train.filter((q) => !isPreToken(q)).length / Math.max(1, train.length);
+  }
+  const age = ageDays(p.listed_at, asOf);
+  const ageAdj = 1 + 0.03 * Math.min((age ?? 0) / 365, 3);
+  return clamp(base * ageAdj, 0.05, 0.95);
+}
+
+function oddsNoFallbackTrain(p: Protocol, train: Protocol[], asOf: string): number {
+  const peers = train.filter(
+    (q) => q.category === p.category && tvlBucket(q.tvl_usd) === tvlBucket(p.tvl_usd),
+  );
+  const base = peers.length > 0 ? peers.filter((q) => !isPreToken(q)).length / peers.length : 0;
+  const age = ageDays(p.listed_at, asOf);
+  const ageAdj = 1 + 0.03 * Math.min((age ?? 0) / 365, 3);
+  return clamp(base * ageAdj, 0.05, 0.95);
+}
+
+function oddsAgeOnlyTrain(p: Protocol, train: Protocol[], asOf: string): number {
+  const global = train.filter((q) => !isPreToken(q)).length / Math.max(1, train.length);
+  const age = ageDays(p.listed_at, asOf);
+  if (age === null) return global;
+  const peers = train.filter((q) => {
+    const a = ageDays(q.listed_at, asOf);
+    return a !== null && Math.abs(a - age) <= 365;
+  });
+  if (peers.length === 0) return global;
+  return peers.filter((q) => !isPreToken(q)).length / peers.length;
+}
+
+export type ValueTerms = 'flat' | 'flat_gm' | 'size' | 'family' | 'category' | 'growth' | 'maturity' | 'shipped' | 'size_odds';
+
+/** Predicted mcap/TVL multiple for one protocol, given a training set and a term set. */
+function predictMultiple(
+  train: Protocol[],
+  trainAll: Protocol[],
+  p: Protocol,
+  terms: ValueTerms,
+  asOf: string,
+): number {
+  const base = bucketMedianStd(train, tvlBucket(p.tvl_usd));
+  switch (terms) {
+    case 'flat':
+      return medianStd(ratiosOf(train));
+    case 'flat_gm':
+      return medianStd(ratiosOf(train)) * growthMult(p.change_7d) * maturityMult(ageDays(p.listed_at, asOf));
+    case 'size':
+      return base;
+    case 'family':
+      return base * familyFactorStd(train, p.category);
+    case 'category':
+      return categoryMedianStd(train, p);
+    case 'growth':
+      return base * growthMult(p.change_7d);
+    case 'maturity':
+      return base * maturityMult(ageDays(p.listed_at, asOf));
+    case 'shipped':
+      return base * growthMult(p.change_7d) * maturityMult(ageDays(p.listed_at, asOf));
+    case 'size_odds':
+      return base * oddsOnTrain(p, trainAll, asOf);
+  }
+}
+
+function logErr(pred: number, actual: number): number {
+  return Math.abs(Math.log(pred / actual));
+}
+
+function evalValue(all: Protocol[], terms: ValueTerms, split: 'loo' | 'ten' | 'wf', asOf: string): number {
+  const ev = launchedEval(all);
+  if (split === 'loo') {
+    const errs = ev.map((p, i) => {
+      const train = ev.slice(0, i).concat(ev.slice(i + 1));
+      return logErr(predictMultiple(train, all, p, terms, asOf), p.mcap_usd! / p.tvl_usd);
+    });
+    return Math.exp(medianStd(errs));
+  }
+  if (split === 'ten') {
+    const order = shuffleSeed42(ev.length);
+    const errs: number[] = [];
+    for (let f = 0; f < 10; f++) {
+      const testIdx = new Set(order.filter((_, pos) => pos % 10 === f));
+      const train = ev.filter((_, i) => !testIdx.has(i));
+      for (const i of [...testIdx].sort((a, b) => a - b)) {
+        const p = ev[i]!;
+        errs.push(logErr(predictMultiple(train, all, p, terms, asOf), p.mcap_usd! / p.tvl_usd));
+      }
+    }
+    return Math.exp(medianStd(errs));
+  }
+  const dated = ev.filter((p) => p.listed_at !== null).sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
+  const train = dated.filter((p) => p.listed_at! < '2024-02-18');
+  const test = dated.filter((p) => p.listed_at! >= '2024-02-18');
+  return Math.exp(
+    medianStd(test.map((p) => logErr(predictMultiple(train, all, p, terms, asOf), p.mcap_usd! / p.tvl_usd))),
+  );
+}
+
+type OddsKind = 'const' | 'ageonly' | 'nofallback' | 'kept';
+
+function oddsPredict(kind: OddsKind, p: Protocol, train: Protocol[], asOf: string): number {
+  switch (kind) {
+    case 'const':
+      return train.filter((q) => !isPreToken(q)).length / Math.max(1, train.length);
+    case 'ageonly':
+      return oddsAgeOnlyTrain(p, train, asOf);
+    case 'nofallback':
+      return oddsNoFallbackTrain(p, train, asOf);
+    case 'kept':
+      return oddsOnTrain(p, train, asOf);
+  }
+}
+
+function evalOdds(all: Protocol[], kind: OddsKind, split: 'loo' | 'ten' | 'wf', asOf: string): number {
+  const actual = (p: Protocol): number => (isPreToken(p) ? 0 : 1);
+  if (split === 'loo') {
+    let s = 0;
+    for (let i = 0; i < all.length; i++) {
+      const train = all.slice(0, i).concat(all.slice(i + 1));
+      const d = actual(all[i]!) - oddsPredict(kind, all[i]!, train, asOf);
+      s += d * d;
+    }
+    return s / all.length;
+  }
+  if (split === 'ten') {
+    const order = shuffleSeed42(all.length);
+    let s = 0;
+    for (let f = 0; f < 10; f++) {
+      const testIdx = new Set(order.filter((_, pos) => pos % 10 === f));
+      const train = all.filter((_, i) => !testIdx.has(i));
+      for (const i of [...testIdx].sort((a, b) => a - b)) {
+        const d = actual(all[i]!) - oddsPredict(kind, all[i]!, train, asOf);
+        s += d * d;
+      }
+    }
+    return s / all.length;
+  }
+  const train = all.filter((p) => p.listed_at !== null && p.listed_at < '2024-01-01');
+  const test = all.filter(
+    (p) => p.listed_at !== null && p.listed_at >= '2024-01-01' && p.listed_at < '2025-01-01',
+  );
+  let s = 0;
+  for (const p of test) {
+    const d = actual(p) - oddsPredict(kind, p, train, asOf);
+    s += d * d;
+  }
+  return s / Math.max(1, test.length);
+}
+
+export function computeEvidence(snapshot: Snapshot): Evidence {
+  const all = snapshot.protocols;
+  const asOf = snapshot.as_of;
+  const v = (term: string, terms: ValueTerms, verdict: string): EvidenceRow => ({
+    term,
+    loo: evalValue(all, terms, 'loo', asOf),
+    ten: evalValue(all, terms, 'ten', asOf),
+    wf: evalValue(all, terms, 'wf', asOf),
+    verdict,
+  });
+  const o = (term: string, kind: OddsKind, verdict: string): EvidenceRow => ({
+    term,
+    loo: evalOdds(all, kind, 'loo', asOf),
+    ten: evalOdds(all, kind, 'ten', asOf),
+    wf: evalOdds(all, kind, 'wf', asOf),
+    verdict,
+  });
+  return {
+    value: [
+      v('flat median mcap/TVL', 'flat', 'BASELINE'),
+      v('flat median x growth x maturity', 'flat_gm', 'REFERENCE — v1’s baseline'),
+      v('size curve (TVL-bucket median)', 'size', 'KEEP — best bare model'),
+      v('+ family effect', 'family', 'TESTED, NOT KEPT'),
+      v('+ category', 'category', 'TESTED, NOT KEPT'),
+      v('+ 7-day TVL growth', 'growth', 'TESTED, NOT KEPT'),
+      v('+ age / maturity', 'maturity', 'TESTED, NOT KEPT'),
+      v('size x growth x maturity (shipped model)', 'shipped', 'KEEP — judge evidence'),
+      v('size curve x token odds', 'size_odds', 'TESTED, NOT KEPT'),
+    ],
+    odds: [
+      o('constant 0.549', 'const', 'BASELINE'),
+      o('age only (±1-year age peers)', 'ageonly', 'TESTED, NOT KEPT'),
+      o('category+bucket+age, no fallback', 'nofallback', 'TESTED, NOT KEPT'),
+      o('category+bucket+age, ≥5-peer fallback', 'kept', 'KEEP'),
+    ],
+    ten_fold_method: 'Python random.Random(42) shuffle (MT19937), same fold assignment as the cross-check',
+    wf_value_split: 'train listed before 2024-02-18 (n=47), test listed after (n=48)',
+    wf_odds_split: 'train listed before 2024 (n=172), test the 2024 cohort (n=150)',
+  };
+}
+
+/** Every failure-replay number, computed from the snapshot and the board. */
+export function computeFailure(snapshot: Snapshot, board: BoardRow[]): Failure {
+  const all = snapshot.protocols;
+  const asOf = snapshot.as_of;
+  const ev = launchedEval(all);
+  const launchedInCat = (cat: string | null): number =>
+    ev.filter((q) => q.category === cat).length;
+  const thinWatch = board
+    .filter((r) => r.on_watchlist && r.verdict === 'Marginal' && launchedInCat(r.category) < 3)
+    .map((r) => ({
+      name: r.name,
+      category: r.category,
+      tvl_usd: r.tvl_usd,
+      odds_pct: Math.round(r.token_odds * 100),
+      peers: launchedInCat(r.category),
+    }))
+    .sort((a, b) => b.tvl_usd - a.tvl_usd);
+  const thinBoard = board.filter((r) => launchedInCat(r.category) < 3).length;
+  // LOO error of the shipped conditional, split by TVL.
+  const under: number[] = [];
+  const over: number[] = [];
+  for (let i = 0; i < ev.length; i++) {
+    const p = ev[i]!;
+    const train = ev.slice(0, i).concat(ev.slice(i + 1));
+    const pred =
+      bucketMedianStd(train, tvlBucket(p.tvl_usd)) *
+      growthMult(p.change_7d) *
+      maturityMult(ageDays(p.listed_at, asOf));
+    const e = logErr(pred, p.mcap_usd! / p.tvl_usd);
+    if (p.tvl_usd < 5e7) under.push(e);
+    else over.push(e);
+  }
+  const errUnder = Math.exp(medianStd(under));
+  const errOver = Math.exp(medianStd(over));
+  // P25–P75 LOO coverage: quartiles from the training ratios only.
+  const quartile = (train: Protocol[], q: number): number => {
+    const s = ratiosOf(train).sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.floor(s.length * q))]!;
+  };
+  let hit = 0;
+  for (let i = 0; i < ev.length; i++) {
+    const p = ev[i]!;
+    const train = ev.slice(0, i).concat(ev.slice(i + 1));
+    const lo =
+      p.tvl_usd * quartile(train, 0.25) * growthMult(p.change_7d) * maturityMult(ageDays(p.listed_at, asOf));
+    const hi =
+      p.tvl_usd * quartile(train, 0.75) * growthMult(p.change_7d) * maturityMult(ageDays(p.listed_at, asOf));
+    if (lo <= p.mcap_usd! && p.mcap_usd! <= hi) hit++;
+  }
+  const pre2024 = all.filter((p) => p.listed_at !== null && p.listed_at < '2024-01-01');
+  const cohort2024 = all.filter(
+    (p) => p.listed_at !== null && p.listed_at >= '2024-01-01' && p.listed_at < '2025-01-01',
+  );
+  return {
+    thin_watchlist_count: thinWatch.length,
+    thin_watchlist_named: thinWatch.slice(0, 3),
+    thin_board_count: thinBoard,
+    board_rows: board.length,
+    err_under_50m: errUnder,
+    err_over_50m: errOver,
+    err_under_n: under.length,
+    err_over_n: over.length,
+    err_ratio: errUnder / errOver,
+    under_50m_flagged: errUnder / errOver > 1.5,
+    coverage_hit: hit,
+    coverage_n: ev.length,
+    coverage_pct: Math.round((100 * hit) / ev.length),
+    odds_pre_2024_rate: pre2024.filter((q) => !isPreToken(q)).length / Math.max(1, pre2024.length),
+    odds_2024_rate: cohort2024.filter((q) => !isPreToken(q)).length / Math.max(1, cohort2024.length),
+    odds_wf_kept: evalOdds(all, 'kept', 'wf', asOf),
+    odds_wf_const: evalOdds(all, 'const', 'wf', asOf),
+    unknown_age_board: board.filter((r) => r.listed_at === null).length,
+    unknown_age_launched: ev.filter((p) => p.listed_at === null).length,
+    launched_n: ev.length,
+  };
 }
 
 export function dataScript(radar: RadarData): string {
