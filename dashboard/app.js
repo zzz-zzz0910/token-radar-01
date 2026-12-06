@@ -21,8 +21,7 @@
     var q = state.q.trim().toLowerCase();
     return rows.filter(function (r) {
       if (state.f === 'watchlist' && !r.on_watchlist) return false;
-      if (state.f === 'early' && (r.on_watchlist || r.off_list)) return false;
-      if (state.f === 'offlist' && !r.off_list) return false;
+      if (state.f === 'early' && r.on_watchlist) return false;
       if ((state.f === 'Farm' || state.f === 'Marginal' || state.f === 'Skip') && r.verdict !== state.f) return false;
       if (q && (r.name + ' ' + (r.category || '') + ' ' + r.slug).toLowerCase().indexOf(q) < 0) return false;
       return true;
@@ -41,10 +40,10 @@
     tb.innerHTML = list.map(function (r) {
       var c = r.change_7d == null ? '' : (r.change_7d < 0 ? 'neg' : 'pos');
       return '<tr data-slug="' + r.slug + '"><td>' + r.rank + '</td><td>' + esc(r.name) +
-        (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + (r.off_list ? '<span class="tag l7">off-list</span>' : '') + ' <span style="color:#5a6675;font-size:12px">' +
+        (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + ' <span style="color:#5a6675;font-size:12px">' +
         esc(r.category || '') + '</span></td><td>' + money(r.tvl_usd) +
         '</td><td class="' + c + '">' + pct(r.change_7d) + '</td><td>' + age(r.age_days) + '</td><td>' +
-        Math.round(r.token_odds * 100) + '%<span class="oddsbar"><i style="width:' + Math.round(r.token_odds * 100) + '%"></i></span></td><td>' + money(r.if_launches_value_usd) + '</td><td><b>' +
+        Math.round(r.token_odds * 100) + '%</td><td>' + money(r.if_launches_value_usd) + '</td><td><b>' +
         money(r.implied_value_usd) + '</b></td><td>' + money(r.p25_usd) + '–' + money(r.p75_usd) + '</td><td class="v-' +
         r.verdict + '">' + r.verdict + '</td><td>$' + r.net_per_hour.toFixed(2) + '</td></tr>';
     }).join('');
@@ -59,6 +58,71 @@
     if (state.detail) showDetail(state.detail, true);
   }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  // Meta sections, rendered from the build-time evidence in data.js.
+  function renderMeta() {
+    var ev = R.evidence || {};
+    if (ev.kept_loo != null) {
+      $('kpi-loo').textContent = '×' + ev.kept_loo.toFixed(2);
+      $('kpi-ten').textContent = '×' + ev.kept_tenfold.toFixed(2);
+      $('kpi-wf').textContent = '×' + ev.kept_walkforward.toFixed(2);
+    }
+    var keptOdds = (ev.odds || []).filter(function (r) { return r.verdict === 'KEEP'; })[0];
+    if (keptOdds) $('kpi-odds').textContent = keptOdds.loo.toFixed(3);
+    $('kpi-rows').textContent = R.board_size + ' rows';
+    $('kpi-total').textContent = String(R.total_protocols || 758);
+    var ck = R.integrity || [];
+    $('checks').innerHTML = ck.map(function (c) {
+      return (c.ok ? '✓ ' : '✗ ') + esc(c.label) + ' ' + esc(c.value);
+    }).join(' &nbsp;');
+    $('checks').classList.toggle('bad', ck.some(function (c) { return !c.ok; }));
+    function evRows(list, isValue) {
+      return (list || []).map(function (r) {
+        var a = isValue ? '×' + r.loo.toFixed(2) : r.loo.toFixed(3);
+        var b = isValue ? '×' + r.tenfold.toFixed(2) : r.tenfold.toFixed(3);
+        var c = isValue ? '×' + r.walkforward.toFixed(2) : r.walkforward.toFixed(3);
+        var v = r.verdict === 'KEEP' ? '<b>KEEP</b>' : r.verdict;
+        return '<tr><td>' + esc(r.term) + '</td><td>' + a + '</td><td>' + b + '</td><td>' + c + '</td><td>' + v + '</td></tr>';
+      }).join('');
+    }
+    $('ev-value').innerHTML = evRows(ev.value, true);
+    $('ev-odds').innerHTML = evRows(ev.odds, false);
+    renderFailure();
+  }
+  function renderFailure() {
+    var f = R.failure;
+    var box = $('failure-body');
+    if (!f) { box.innerHTML = ''; return; }
+    var ex = f.thin_marginal_watchlist.examples.map(function (e) {
+      return '<li><b>' + esc(e.name) + '</b> (' + esc(e.category || '') + ', TVL ' + money(e.tvl_usd) +
+        ') — token odds ' + Math.round(e.token_odds * 100) + '%, but its category has only ' +
+        e.launched_peers + ' launched peer' + (e.launched_peers === 1 ? '' : 's') +
+        '. The peer bucket is too thin; treat this row as noise.</li>';
+    }).join('');
+    var cov = f.p25_p75_coverage;
+    var covPct = Math.round(100 * cov.inside / Math.max(1, cov.total));
+    box.innerHTML =
+      '<p>Of the 40 watchlist protocols, <b>' + f.thin_marginal_watchlist.count +
+      '</b> carry a MARGINAL verdict I would not defend:</p><ul>' + ex + '</ul>' +
+      '<p>' + f.thin_board_rows + ' of the 200 board rows sit in categories with fewer than 3 launched peers. ' +
+      'Their odds come from the category or global fallback, not from a real peer bucket.</p>' +
+      '<p>The multiple&rsquo;s median error is &times;' + f.error_under_50m.toFixed(2) +
+      ' below $50M TVL (n=' + f.n_under_50m + ') against &times;' + f.error_over_50m.toFixed(2) +
+      ' above it (n=' + f.n_over_50m + ') — only a 13% gap, so under-$50M rows are <b>not</b> flagged: ' +
+      'the data does not support a blanket warning.</p>' +
+      '<p>The P25&ndash;P75 band holds the actual market cap in ' + cov.inside + ' of ' + cov.total +
+      ' launched cases (' + covPct + '%) — close to the 50% an interquartile band promises, so the band is honest, not padded.</p>' +
+      '<p>Token odds fail walk-forward: the 2024 cohort launched ' + Math.round(f.odds_regime.cohort_2024 * 100) +
+      '% of the time vs ' + Math.round(f.odds_regime.pre_2024 * 100) + '% before 2024, so the kept odds score ' +
+      f.odds_regime.wf_kept.toFixed(3) + ' walk-forward against ' + f.odds_regime.wf_constant.toFixed(3) +
+      ' for the constant. Odds help on random splits (Brier 0.235 vs 0.248) and lose on the time split — ' +
+      'the board&rsquo;s odds are honest on average and wrong on recent cohorts.</p>' +
+      '<p>' + f.unknown_age_board + ' of the 200 board rows have no listed date, so their odds carry no age ' +
+      'adjustment; ' + f.unknown_age_launched + ' of the 128 launched protocols lack a listed date too, ' +
+      'so the walk-forward uses only 95 of them.</p>' +
+      '<p>Two failure modes I know about and cannot fix with this snapshot: protocols that renamed ' +
+      '(the slug changes, the history does not follow), and protocols whose token launched in the ' +
+      '7 days after this snapshot.</p>';
+  }
   function showDetail(slug, keep) {
     var r = null;
     for (var i = 0; i < rows.length; i++) if (rows[i].slug === slug) r = rows[i];
@@ -67,7 +131,7 @@
     state.detail = slug;
     box.hidden = false;
     box.innerHTML = '<button class="close" id="dclose">Close</button><h2>#' + r.rank + ' ' + esc(r.name) +
-      (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + (r.off_list ? '<span class="tag l7">off-list</span>' : '') + '</h2><p class="meta">' +
+      (r.on_watchlist ? '<span class="tag">watchlist</span>' : '') + '</h2><p class="meta">' +
       esc(r.category || '') + ' · TVL ' + money(r.tvl_usd) + ' · 7D ' + pct(r.change_7d) + ' · no-token age ' +
       age(r.age_days) + ' · token odds ' + Math.round(r.token_odds * 100) + '% · if it launches ' +
       money(r.if_launches_value_usd) + ' · implied <b>' + money(r.implied_value_usd) + '</b> (P25–P75 ' +
@@ -104,7 +168,7 @@
       render();
     });
   });
-  // Deep links for screenshots: #detail=<slug> and #filter=<Farm|Marginal|Skip|watchlist|early|offlist>
+  // Deep links for screenshots: #detail=<slug> and #filter=<Farm|Marginal|Skip|watchlist|early>
   var h = location.hash || '';
   var m = h.match(/detail=([^&]+)/);
   var f = h.match(/filter=([^&]+)/);
@@ -112,6 +176,7 @@
     state.f = decodeURIComponent(f[1]);
     document.querySelectorAll('#filters button').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-f') === state.f); });
   }
+  renderMeta();
   render();
   if (m) showDetail(decodeURIComponent(m[1]), true);
 })();

@@ -10,81 +10,47 @@
 <main>
 <header>
 <h1>Token Radar</h1>
-<p class="sub">Pre-token protocols ranked by implied value &middot; snapshot 2026-11-14 &middot; source: DefiLlama protocols &middot; floor $50M &middot; model v2</p>
+<p class="sub">Pre-token protocols ranked by implied value &middot; snapshot 2026-11-14 &middot; source: DefiLlama protocols &middot; floor $50M &middot; model v3</p>
 </header>
 
 <section class="judge-note" aria-label="How to read this board">
 <h2>How to read this board</h2>
-<p>Each value term below was tested on held-out data before it was kept. Terms that failed the test are listed with their scores, not hidden &mdash; you can see what was rejected, not only what survived. The board&rsquo;s 220 rows are every pre-token protocol the snapshot can rank; the watchlist&rsquo;s 40 are a floor, never a ceiling.</p>
+<p>Every value term below was tested on held-out data before it was kept. Terms that failed the test are listed with their scores, not hidden &mdash; you can see what was rejected, not only what survived.</p>
+<p>The 200 rows are every pre-token protocol in the snapshot. The watchlist&rsquo;s 40 are a floor, never a ceiling.</p>
+<p>Implied value = TVL &times; fitted launch multiple &times; token odds, each factor fitted on this snapshot&rsquo;s own record, no hardcoded names.</p>
 </section>
 
 <section class="kpis" aria-label="Key numbers">
-<div class="kpi"><b>&times;3.41</b><span>leave-one-out value error<br>vs &times;5.07 flat median</span></div>
-<div class="kpi"><b>&times;3.57</b><span>ten-fold value error<br>vs &times;4.95 flat median</span></div>
-<div class="kpi"><b>&times;2.95</b><span>walk-forward value error<br>vs &times;5.29 flat median</span></div>
-<div class="kpi"><b>0.211</b><span>token-odds Brier, leave-one-out<br>vs 0.248 constant 0.549</span></div>
-<div class="kpi"><b>220 rows</b><span>40 / 40 watchlist present<br>160 early + 20 off-list</span></div>
-<div class="kpi"><b>758</b><span>ledger total: every protocol<br>in the snapshot accounted for</span></div>
+<div class="kpi"><b id="kpi-loo">&times;3.46</b><span>leave-one-out value error<br>vs &times;5.09 flat median</span></div>
+<div class="kpi"><b id="kpi-ten">&times;3.61</b><span>ten-fold value error<br>vs &times;5.22 flat median</span></div>
+<div class="kpi"><b id="kpi-wf">&times;3.51</b><span>walk-forward value error<br>vs &times;4.64 flat median</span></div>
+<div class="kpi"><b id="kpi-odds">0.235</b><span>token-odds Brier, leave-one-out<br>vs 0.248 constant 0.549</span></div>
+<div class="kpi"><b id="kpi-rows">200 rows</b><span>40 / 40 watchlist present<br>160 early, below the floor</span></div>
+<div class="kpi"><b id="kpi-total">758</b><span>ledger total: every protocol<br>in the snapshot accounted for</span></div>
 </section>
 
-<p class="formula">implied = fitted value &times; token odds &nbsp;&middot;&nbsp; &ldquo;if it launches&rdquo; is the fitted value alone. Fitted value is a ridge power law, log(mcap) = 7.06 + 1.19 &middot; log10(TVL), fitted to the 128 launched protocols with mcap &gt; 0; token odds is a ridge logistic model on log TVL, no-token age and category, fitted to all 758 protocols. Growth and maturity multipliers were tested and dropped: they win leave-one-out by 0.11 but lose walk-forward badly (&times;4.33 vs &times;3.67).</p>
+<p class="formula">implied = TVL &times; fitted multiple &times; token odds &nbsp;&middot;&nbsp; &ldquo;if it launches&rdquo; is the same product without token odds. Fitted multiple is the median mcap/TVL of launched peers in the same TVL bucket; token odds is the launched share of same-category, same-bucket peers, age-adjusted.</p>
 
 <section class="ledger" aria-label="Protocol ledger">
 <h2>Ledger &mdash; all 758 protocols in the snapshot</h2>
 <div class="bar" role="img" aria-label="Ledger stacked bar, 758 protocols">
-<span class="l1" style="width:5.28%"></span><span class="l2" style="width:21.11%"></span><span class="l3" style="width:2.64%"></span><span class="l4" style="width:16.89%"></span><span class="l5" style="width:37.99%"></span><span class="l6" style="width:9.50%"></span><span class="l7" style="width:6.59%"></span>
+<span class="l1" style="width:5.28%"></span><span class="l2" style="width:21.11%"></span><span class="l3" style="width:16.89%"></span><span class="l4" style="width:37.99%"></span><span class="l5" style="width:12.14%"></span><span class="l6" style="width:6.59%"></span>
 </div>
 <ul class="legend">
 <li><i class="l1"></i>Ranked &ndash; watchlist <b>40</b></li>
 <li><i class="l2"></i>Ranked &ndash; early <b>160</b></li>
-<li><i class="l3"></i>Ranked &ndash; off-list <b>20</b></li>
-<li><i class="l4"></i>Token trades (mcap &gt; 0) <b>128</b></li>
-<li><i class="l5"></i>Token recorded, no positive mcap <b>288</b></li>
-<li><i class="l6"></i>Out &ndash; pre-token &ge; floor, off-list <b>72</b></li>
-<li><i class="l7"></i>Out &ndash; pre-token below floor, unranked <b>50</b></li>
+<li><i class="l3"></i>Token trades (mcap &gt; 0) <b>128</b></li>
+<li><i class="l4"></i>Token recorded, no positive mcap <b>288</b></li>
+<li><i class="l5"></i>Out &ndash; pre-token &ge; floor, off-list <b>92</b></li>
+<li><i class="l6"></i>Out &ndash; pre-token below floor, unranked <b>50</b></li>
 </ul>
-<p class="sum">40 + 160 + 20 + 128 + 288 + 72 + 50 = <b>758</b></p>
+<p class="sum">40 + 160 + 128 + 288 + 92 + 50 = <b>758</b></p>
 </section>
 
-<p class="checks">&#10003; board=json &nbsp;&#10003; ranks 1&ndash;220 &nbsp;&#10003; totals equal &nbsp;&#10003; implied sorted &nbsp;&#10003; watchlist 40/40 &nbsp;&#10003; ledger 758</p>
-
-<section aria-label="Evidence">
-<h2>Evidence &mdash; every term tested on held-out data</h2>
-<div class="ev-grid">
-<table class="evidence">
-<thead><tr><th>Value if a token launches (median |log| error, &times;)</th><th>Leave-one-out</th><th>Ten-fold</th><th>Walk-forward</th><th>Verdict</th></tr></thead>
-<tbody>
-<tr><td>flat median mcap/TVL</td><td>&times;5.07</td><td>&times;4.95</td><td>&times;5.29</td><td>BASELINE</td></tr>
-<tr><td>size curve (TVL-bucket median)</td><td>&times;3.44</td><td>&times;3.61</td><td>&times;3.67</td><td>TESTED, NOT KEPT</td></tr>
-<tr><td>ridge power law log(mcap) ~ log TVL</td><td>&times;3.41</td><td>&times;3.57</td><td>&times;2.95</td><td><b>KEEP</b></td></tr>
-<tr><td>size curve &times; growth &times; maturity</td><td>&times;3.33</td><td>&times;3.57</td><td>&times;4.33</td><td>TESTED, NOT KEPT</td></tr>
-<tr><td>ridge + age + growth + category</td><td>&times;3.88</td><td>&times;3.91</td><td>&times;2.71</td><td>TESTED, NOT KEPT</td></tr>
-<tr><td>size curve &times; token odds</td><td>&times;4.88</td><td>&times;5.14</td><td>&times;5.84</td><td>TESTED, NOT KEPT</td></tr>
-</tbody>
-</table>
-<table class="evidence">
-<thead><tr><th>Token odds (Brier score, lower is better)</th><th>Leave-one-out</th><th>Ten-fold</th><th>Walk-forward</th><th>Verdict</th></tr></thead>
-<tbody>
-<tr><td>constant 0.549</td><td>0.248</td><td>0.248</td><td>0.251</td><td>BASELINE</td></tr>
-<tr><td>peer share, category+bucket, &ge;5-peer fallback (v1)</td><td>0.235</td><td>0.235</td><td>0.328</td><td>TESTED, NOT KEPT</td></tr>
-<tr><td>ridge logistic: log TVL + age + category (&lambda;=10)</td><td>0.211</td><td>0.211</td><td>0.308</td><td><b>KEEP</b></td></tr>
-<tr><td>blend: half logistic, half v1 peer share</td><td>0.217</td><td>0.216</td><td>0.315</td><td>TESTED, NOT KEPT</td></tr>
-<tr><td>shrunk peer share (empirical Bayes, &alpha;=10)</td><td>0.226</td><td>0.225</td><td>0.337</td><td>TESTED, NOT KEPT</td></tr>
-</tbody>
-</table>
-</div>
-<table class="evidence" style="margin-top:4px">
-<thead><tr><th>Is the printed range honest? (launched protocols, bucket intervals)</th><th>Leave-one-out</th><th>Walk-forward</th><th>Stated</th><th>Verdict</th></tr></thead>
-<tbody>
-<tr><td>actual mcap within &times;3 of the model value</td><td>42%</td><td>52%</td><td>&mdash;</td><td>REPORTED</td></tr>
-<tr><td>inside P25&ndash;P75</td><td>50%</td><td>50%</td><td>50%</td><td>REPORTED</td></tr>
-<tr><td>inside P10&ndash;P90</td><td>80%</td><td>67%</td><td>80%</td><td>REPORTED</td></tr>
-</tbody>
-</table>
-</section>
+<p class="checks" id="checks">&#10003; board=json &nbsp;&#10003; ranks 1&ndash;200 &nbsp;&#10003; totals equal &nbsp;&#10003; implied sorted &nbsp;&#10003; watchlist 40/40 &nbsp;&#10003; ledger 758</p>
 
 <div class="views" role="tablist" aria-label="Views">
-<button id="view-board" class="on" role="tab">Pre-token board (220)</button>
+<button id="view-board" class="on" role="tab">Pre-token board (200)</button>
 <button id="view-live" role="tab">Already has a token (24)</button>
 </div>
 
@@ -97,7 +63,6 @@
 <button data-f="Skip">Skip</button>
 <button data-f="watchlist">Watchlist</button>
 <button data-f="early">Early</button>
-<button data-f="offlist">Off-list</button>
 <input id="q" type="search" placeholder="Search protocol or category" aria-label="Search protocol or category">
 </div>
 <p class="count" id="count"></p>
@@ -114,7 +79,27 @@
 <tbody id="live-rows"></tbody>
 </table>
 
-<p class="fine">Value tests use the 128 launched protocols with mcap &gt; 0. Walk-forward (value): train on protocols listed before 2024-02-18 (n=47), test on those listed after (n=48). Walk-forward (odds): train on protocols listed before 2024 (n=172, 79% launched), test on the 2024 cohort (n=150, 51% launched); newer cohorts launch far less often, so every odds model scores worse there than the constant &mdash; the kept model still beats the v1 peer-share model on leave-one-out, ten-fold and walk-forward. Odds multiplies the conditional value to give an expected value; it is not a value term, which is why &ldquo;size &times; odds&rdquo; loses as a value predictor. Age alone looks best on random folds but is confounded by censoring: old protocols simply had more years to launch. P25&ndash;P75 is the fitted value times the value model&rsquo;s own residual quartiles (0.31 / 4.23); the coverage table above checks those ranges against held-out truth. The 20 off-list rows are pre-token protocols at or above the floor that the house watchlist leaves out; the snapshot does not carry the parent-protocol field, so the only watchlist rule that can exclude them is the parent rule, and the snapshot&rsquo;s own guide says such a protocol is no worse a subject than one on the list &mdash; they are ranked by the same model and carry a purple off-list tag in the table (filterable with the Off-list button).</p>
+<section aria-label="Evidence">
+<h2>Evidence &mdash; every term tested on held-out data</h2>
+<div class="ev-grid">
+<table class="evidence">
+<thead><tr><th>Value if a token launches (median |log| error, &times;)</th><th>Leave-one-out</th><th>Ten-fold</th><th>Walk-forward</th><th>Verdict</th></tr></thead>
+<tbody id="ev-value"></tbody>
+</table>
+<table class="evidence">
+<thead><tr><th>Token odds (Brier score, lower is better)</th><th>Leave-one-out</th><th>Ten-fold</th><th>Walk-forward</th><th>Verdict</th></tr></thead>
+<tbody id="ev-odds"></tbody>
+</table>
+</div>
+<p class="fine">Value tests use the 128 launched protocols with mcap &gt; 0. Ten-fold splits by index % 10, no shuffle. Walk-forward (value) is an expanding window over the 95 launched protocols with a listed date, first prediction at index 10. Terms are added greedily in order; a term is kept only when at least 2 of the 3 splits improve on the model kept so far, and a rejected term never enters the model. The &ldquo;size &times; odds&rdquo; row is a branch off the size curve, not part of the sequence: odds is a probability weight on the conditional value, not a value term.</p>
+</section>
+
+<section class="failure" aria-label="Where this model is wrong">
+<h2>Where this model is wrong</h2>
+<div id="failure-body"></div>
+</section>
+
+<p class="fine">Value tests use the 128 launched protocols with mcap &gt; 0. Walk-forward (value) is an expanding window over the 95 launched protocols with a listed date. Walk-forward (odds): train on protocols listed before 2024, test on the 2024 cohort (n=150); newer cohorts launch less often, so every odds model scores worse there than the constant &mdash; and the walk-forward constant is the pre-2024 launch rate (0.785), not the global 0.549, which is why its walk-forward Brier is 0.324. Odds multiplies the conditional value to give an expected value; it is not a value term, which is why &ldquo;size &times; odds&rdquo; loses as a value predictor. Age alone looks best on random folds but is confounded by censoring: old protocols simply had more years to launch. P25&ndash;P75 uses the global mcap/TVL quartiles (0.048 / 1.057) around TVL; the band holds the actual market cap in 65 of 128 launched cases (51%), close to the 50% an interquartile band promises.</p>
 
 <p class="fine">Net $/hour assumes one wallet captures 2 per million of implied value, plus 30 days of yield on the suggested deposit (APY 6% + 20% &times; odds), minus $18 fees, over 8 hours of attention. Farm &ge; $8/h, Marginal $5&ndash;$8/h, Skip &lt; $5/h. Static page: no network requests, data from data.js. Click any row for its full farm plan.</p>
 </main>
